@@ -16,6 +16,11 @@ fn is_list(encoded_value: &str) -> bool {
     encoded_value.starts_with('l')
 }
 
+#[inline(always)]
+fn is_dict(encoded_value: &str) -> bool {
+    encoded_value.starts_with('d')
+}
+
 // Precondition: encoded_value starts with 'i'
 fn decode_int(encoded_value: &str) -> (serde_json::Value, &str) {
     let end_index = encoded_value.find('e').unwrap();
@@ -52,19 +57,32 @@ fn decode_list(encoded_value: &str) -> (serde_json::Value, &str) {
     (serde_json::Value::Array(list), &remaining[1..])
 }
 
+fn decode_dict(encoded_value: &str) -> (serde_json::Value, &str) {
+  let mut remaining = &encoded_value[1..];
+    let mut dict = serde_json::Map::new();
+
+    while !remaining.starts_with('e') {
+        let (key, new_remaining) = decode_remaining(remaining);
+        remaining = new_remaining;
+        let (value, new_remaining) = decode_remaining(remaining);
+        remaining = new_remaining;
+        dict.insert(key.as_str().unwrap().to_string(), value);
+    }
+
+    (serde_json::Value::Object(dict), &remaining[1..])
+}
+
 pub fn decode_remaining(encoded_value: &str) -> (serde_json::Value, &str) {
-    if is_string(encoded_value) {
-        decode_string(encoded_value)
-    } else if is_int(encoded_value) {
-        decode_int(encoded_value)
-    } else if is_list(encoded_value) {
-        decode_list(encoded_value)
-    } else {
-        panic!("Unhandled encoded value: {}", encoded_value)
+    match encoded_value {
+        _ if is_string(encoded_value) => decode_string(encoded_value),
+        _ if is_int(encoded_value) => decode_int(encoded_value),
+        _ if is_list(encoded_value) => decode_list(encoded_value),
+        _ if is_dict(encoded_value) => decode_dict(encoded_value),
+        _ => panic!("Unhandled encoded value: {}", encoded_value),
     }
 }
 
 pub fn decode_bencoded_value(encoded_value: &str) -> serde_json::Value {
-  let (result, _) = decode_remaining(encoded_value);
-  result
+    let (result, _) = decode_remaining(encoded_value);
+    result
 }
