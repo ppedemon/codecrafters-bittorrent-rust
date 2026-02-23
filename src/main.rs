@@ -6,6 +6,8 @@ use decode::decode_bencoded_value;
 mod metainfo;
 use metainfo::parse_metainfo_file;
 
+mod encode;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let command = &args[1];
@@ -21,6 +23,7 @@ fn main() {
         println!("Tracker URL: {}", metainfo_dict["announce"].as_string().unwrap());
         let info_dict = metainfo_dict["info"].as_dict().unwrap();
         println!("Length: {}", info_dict["length"].as_int().unwrap());
+        println!("Info Hash: {}", metainfo::hex_hash(&metainfo_dict["info"]).unwrap());
     } else {
         println!("unknown command: {}", args[1])
     }
