@@ -20,6 +20,7 @@ fn is_dict(encoded_value: &[u8]) -> bool {
     encoded_value[0] == b'd'
 }
 
+#[derive(Debug)]
 pub enum Value {
     Int(i64),
     Blob(Vec<u8>),
@@ -31,6 +32,14 @@ impl Value {
     pub fn as_int(&self) -> Option<i64> {
         if let Value::Int(i) = self {
             Some(*i)
+        } else {
+            None
+        }
+    }
+
+    pub fn as_blob(&self) -> Option<&Vec<u8>> {
+        if let Value::Blob(b) = self {
+            Some(b)
         } else {
             None
         }

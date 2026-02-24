@@ -41,6 +41,6 @@ pub fn pieces_hashes(info_dict: &decode::Value) -> Result<Vec<[u8; 20]>> {
     }
 }
 
-pub fn as_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
-}
+// pub fn as_hex(bytes: &[u8]) -> String {
+//     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+// }
