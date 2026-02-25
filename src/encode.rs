@@ -1,4 +1,4 @@
-use crate::decode::Value;
+use crate::value::Value;
 
 pub fn encode_value(value: &Value) -> Vec<u8> {
     match value {

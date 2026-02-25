@@ -1,39 +1,47 @@
 use anyhow::{Context, Result};
+use bytes::BytesMut;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::borrow::Cow;
+use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::decode;
+use crate::torrent::Torrent;
+use crate::value::Value;
 
-pub fn discover_peers(tracker_url: &str, info_hash: &[u8; 20], len: i64) -> Result<Vec<String>> {
-    let mut url = reqwest::Url::parse(tracker_url)?;
-    let url = url
+const PEER_ID: &str = "-CR0001-1234567890AB";
+
+pub async fn discover_peers(torrent: &Torrent) -> Result<Vec<String>> {
+    let mut url = torrent.tracker_url()?;
+    let url_with_params = url
         .query_pairs_mut()
         .encoding_override(Some(&|input| {
             if input == "{{info_hash}}" {
-                Cow::Owned(info_hash.to_vec())
+                Cow::Owned(torrent.info_hash.to_vec())
             } else {
                 Cow::Borrowed(input.as_bytes())
             }
         }))
         .append_pair("info_hash", "{{info_hash}}")
-        .append_pair("peer_id", "12345678901234567890")
+        .append_pair("peer_id", PEER_ID)
         .append_pair("port", "6881")
         .append_pair("uploaded", "0")
         .append_pair("downloaded", "0")
-        .append_pair("left", &len.to_string())
+        .append_pair("left", &torrent.length.to_string())
         .append_pair("compact", "1")
         .finish()
         .clone();
 
-    let bytes = reqwest::blocking::get(url)?
+    let bytes = reqwest::get(url_with_params)
+        .await?
         .bytes()
+        .await
         .context("Failed to get bytes from tracker response")?;
 
     let decoded_value = decode::decode_bencoded_value(&bytes);
-    println!("Decoded tracker response: {:?}", decoded_value);
-    extract_peers(decoded_value)
+    extract_peers(&decoded_value)
 }
 
-fn extract_peers(value: decode::Value) -> Result<Vec<String>> {
+fn extract_peers(value: &Value) -> Result<Vec<String>> {
     let dict = value
         .as_dict()
         .context("Expected a dictionary in tracker response")?;
@@ -59,4 +67,19 @@ fn extract_peers(value: decode::Value) -> Result<Vec<String>> {
             Ok(format!("{}:{}", ip_str, port_num))
         })
         .collect()
+}
+
+pub async fn do_handshake<T: ToSocketAddrs>(addr: T, torrent: &Torrent) -> Result<[u8; 20]> {
+    let mut buf = BytesMut::with_capacity(68);
+    buf.extend_from_slice(b"\x13BitTorrent protocol");
+    buf.extend_from_slice(&[0u8; 8]);
+    buf.extend_from_slice(&torrent.info_hash);
+    buf.extend_from_slice(PEER_ID.as_bytes());
+
+    let mut stream = TcpStream::connect(addr).await?;
+    stream.write_all(&buf).await?;
+
+    let mut read_buf = [0u8; 68];
+    stream.read_exact(&mut read_buf).await?;
+    Ok(read_buf[48..68].try_into().context("Failed to extract info hash from handshake response")?)
 }
