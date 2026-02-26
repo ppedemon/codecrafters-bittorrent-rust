@@ -10,9 +10,9 @@ use crate::value::Value;
 
 pub struct Torrent {
     pub announce: String,
-    pub length: i64,
+    pub length: u64,
     pub info_hash: [u8; 20],
-    pub piece_length: i64,
+    pub piece_length: u64,
     pub piece_hashes: Vec<[u8; 20]>,
 }
 
@@ -50,9 +50,9 @@ impl Torrent {
             announce: metainfo_dict["announce"]
                 .as_string()
                 .context("Announce not a string")?,
-            length,
+            length: length as u64,
             info_hash,
-            piece_length,
+            piece_length: piece_length as u64,
             piece_hashes,
         })
     }

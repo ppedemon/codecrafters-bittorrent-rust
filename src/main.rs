@@ -1,49 +1,103 @@
 use anyhow::Result;
-use std::env;
+use clap::Parser;
 
 mod decode;
 use decode::decode_bencoded_value;
 
 mod torrent;
 
+mod download;
 mod encode;
 mod peers;
+mod protocol;
 mod value;
 
+#[derive(Debug, Parser)]
+#[clap(
+    name = "BitTorrent Client",
+    bin_name = "btc",
+    version = "0.1",
+    author = "Pablo Pedemonte"
+)]
+enum TorrentClient {
+    Decode(DecodeArgs),
+    Info(TorrentFileArgs),
+    Peers(TorrentFileArgs),
+    Handshake(HandshakeArgs),
+    #[clap(name = "download_piece")]
+    DownloadPiece(DownloadPieceArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct DecodeArgs {
+    #[clap(help = "The bencoded string to decode")]
+    encoded_value: String,
+}
+
+#[derive(Debug,clap::Args)]
+struct TorrentFileArgs {
+    #[clap(help = "The path to the torrent file")]
+    filename: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct HandshakeArgs {
+    #[clap(help = "The path to the torrent file")]
+    filename: String,
+    #[clap(help = "The address of the peer to handshake with")]
+    peer_addr: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct DownloadPieceArgs {
+    #[clap(help = "The path to the torrent file")]
+    filename: String,
+
+    #[clap(help = "The index of the piece to download")]
+    index: u32,
+
+    #[clap(help = "The path to the output file")]
+    #[arg(short, long)]
+    output_file: String,
+}
+
 #[tokio::main]
-async fn main() -> Result<()>{
-    let args: Vec<String> = env::args().collect();
-    let command = &args[1];
-
-    if command == "decode" {
-        let encoded_value = &args[2];
-        let decoded_value = decode_bencoded_value(encoded_value.as_bytes());
-        println!("{}", decoded_value.to_string());
-    } else if command == "info" {
-        let filename = &args[2];
-        let torrent = torrent::Torrent::from_file(filename)?;
-
-        println!("Tracker URL: {}", torrent.announce);
-        println!("Length: {}", torrent.length);
-        println!("Info Hash: {}", hex::encode(torrent.info_hash));
-        println!("Piece Length: {}", torrent.piece_length);
-        println!("Piece Hashes:");
-        torrent.piece_hashes
-            .iter()
-            .for_each(|hash| println!("{}", hex::encode(hash)));
-    } else if command == "peers" {
-        let filename = &args[2];
-        let torrent = torrent::Torrent::from_file(filename)?;
-        let peers = peers::discover_peers(&torrent).await?;
-        peers.iter().for_each(|peer| println!("{}", peer));
-    } else if command == "handshake" {
-        let filename = &args[2];
-        let torrent = torrent::Torrent::from_file(filename)?;
-        let peer_addr = &args[3];
-        let info_hash = peers::do_handshake(peer_addr, &torrent).await?;
-        println!("Peer ID: {}", hex::encode(info_hash));
-    } else {
-        println!("unknown command: {}", args[1])
+async fn main() -> Result<()> {
+    let cmd = TorrentClient::parse();
+    match cmd {
+        TorrentClient::Decode(args) => {
+            let decoded_value = decode_bencoded_value(args.encoded_value.as_bytes());
+            println!("{}", decoded_value.to_string());
+        }
+        TorrentClient::Info(args) => {
+            let torrent = torrent::Torrent::from_file(args.filename)?;
+            println!("Tracker URL: {}", torrent.announce);
+            println!("Length: {}", torrent.length);
+            println!("Info Hash: {}", hex::encode(torrent.info_hash));
+            println!("Piece Length: {}", torrent.piece_length);
+            println!("Piece Hashes:");
+            torrent
+                .piece_hashes
+                .iter()
+                .for_each(|hash| println!("{}", hex::encode(hash)));
+        }
+        TorrentClient::Peers(args) => {
+            let torrent = torrent::Torrent::from_file(args.filename)?;
+            let peers = peers::discover_peers(&torrent).await?;
+            peers.iter().for_each(|peer| println!("{}", peer));
+        }
+        TorrentClient::Handshake(args) => {
+            let torrent = torrent::Torrent::from_file(args.filename)?;
+            let connection = protocol::PeerConnection::establish(args.peer_addr, &torrent).await?;
+            println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
+        }
+        TorrentClient::DownloadPiece(args) => {
+            let _torrent = torrent::Torrent::from_file(args.filename)?;
+            let output_file = args.output_file;
+            let piece_index = args.index;
+            let contents = download::download_piece(&_torrent, piece_index).await?;
+            tokio::fs::write(output_file, contents).await?;
+        }
     }
 
     Ok(())

@@ -1,14 +1,11 @@
 use anyhow::{Context, Result};
-use bytes::BytesMut;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::borrow::Cow;
-use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::decode;
 use crate::torrent::Torrent;
 use crate::value::Value;
 
-const PEER_ID: &str = "-CR0001-1234567890AB";
+pub const MY_PEER_ID: &str = "-CR0001-1234567890AB";
 
 pub async fn discover_peers(torrent: &Torrent) -> Result<Vec<String>> {
     let mut url = torrent.tracker_url()?;
@@ -22,7 +19,7 @@ pub async fn discover_peers(torrent: &Torrent) -> Result<Vec<String>> {
             }
         }))
         .append_pair("info_hash", "{{info_hash}}")
-        .append_pair("peer_id", PEER_ID)
+        .append_pair("peer_id", MY_PEER_ID)
         .append_pair("port", "6881")
         .append_pair("uploaded", "0")
         .append_pair("downloaded", "0")
@@ -67,19 +64,4 @@ fn extract_peers(value: &Value) -> Result<Vec<String>> {
             Ok(format!("{}:{}", ip_str, port_num))
         })
         .collect()
-}
-
-pub async fn do_handshake<T: ToSocketAddrs>(addr: T, torrent: &Torrent) -> Result<[u8; 20]> {
-    let mut buf = BytesMut::with_capacity(68);
-    buf.extend_from_slice(b"\x13BitTorrent protocol");
-    buf.extend_from_slice(&[0u8; 8]);
-    buf.extend_from_slice(&torrent.info_hash);
-    buf.extend_from_slice(PEER_ID.as_bytes());
-
-    let mut stream = TcpStream::connect(addr).await?;
-    stream.write_all(&buf).await?;
-
-    let mut read_buf = [0u8; 68];
-    stream.read_exact(&mut read_buf).await?;
-    Ok(read_buf[48..68].try_into().context("Failed to extract info hash from handshake response")?)
 }
