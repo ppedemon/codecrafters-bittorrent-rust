@@ -4,12 +4,12 @@ use clap::Parser;
 mod decode;
 use decode::decode_bencoded_value;
 
-mod torrent;
-
 mod download;
 mod encode;
+mod magnet;
 mod peers;
 mod protocol;
+mod torrent;
 mod value;
 
 #[derive(Debug, Parser)]
@@ -28,6 +28,8 @@ enum TorrentClient {
     DownloadPiece(DownloadPieceArgs),
     #[clap(name = "download")]
     DownloadFile(DownloadFileArgs),
+    #[clap(name = "magnet_parse")]
+    ParseMagnet(ParseMagnetArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -71,6 +73,12 @@ struct DownloadFileArgs {
     #[clap(help = "The path to the output file")]
     #[arg(short, long)]
     output_file: String,
+}   
+
+#[derive(Debug, clap::Args)]
+struct ParseMagnetArgs {
+    #[clap(help = "The magnet link to parse")]
+    magnet_link: String,
 }
 
 #[tokio::main]
@@ -114,6 +122,9 @@ async fn main() -> Result<()> {
             let torrent = torrent::Torrent::from_file(args.filename)?;
             let output_file = args.output_file;
             download::download_file(&torrent, output_file).await?;
+        }
+        TorrentClient::ParseMagnet(arg) => {
+            magnet::MagnetLink::from_urn(arg.magnet_link)?;
         }
     }
 
