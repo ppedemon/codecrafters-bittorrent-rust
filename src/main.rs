@@ -124,7 +124,9 @@ async fn main() -> Result<()> {
             download::download_file(&torrent, output_file).await?;
         }
         TorrentClient::ParseMagnet(arg) => {
-            magnet::MagnetLink::from_urn(arg.magnet_link)?;
+            let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
+            println!("Tracker URL: {}", magnet_link.trackers.first().expect("No tracker for magnet link"));
+            println!("Info Hash: {}", hex::encode(magnet_link.info_hash));
         }
     }
 
