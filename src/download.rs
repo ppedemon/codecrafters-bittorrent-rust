@@ -56,6 +56,8 @@ enum Job {
     Stop,
 }
 
+/// Download all pieces of a torrent in parallel, using at most one worker per peer.
+/// The final result will be stored in `output_file`.
 pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()> {
     let peers = peers::discover_peers(&torrent).await?;
     let num_pieces = torrent.piece_hashes.len();
