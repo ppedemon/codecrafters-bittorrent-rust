@@ -26,6 +26,8 @@ enum TorrentClient {
     Handshake(HandshakeArgs),
     #[clap(name = "download_piece")]
     DownloadPiece(DownloadPieceArgs),
+    #[clap(name = "download")]
+    DownloadFile(DownloadFileArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -34,7 +36,7 @@ struct DecodeArgs {
     encoded_value: String,
 }
 
-#[derive(Debug,clap::Args)]
+#[derive(Debug, clap::Args)]
 struct TorrentFileArgs {
     #[clap(help = "The path to the torrent file")]
     filename: String,
@@ -55,6 +57,16 @@ struct DownloadPieceArgs {
 
     #[clap(help = "The index of the piece to download")]
     index: u32,
+
+    #[clap(help = "The path to the output file")]
+    #[arg(short, long)]
+    output_file: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct DownloadFileArgs {
+    #[clap(help = "The path to the torrent file")]
+    filename: String,
 
     #[clap(help = "The path to the output file")]
     #[arg(short, long)]
@@ -88,15 +100,20 @@ async fn main() -> Result<()> {
         }
         TorrentClient::Handshake(args) => {
             let torrent = torrent::Torrent::from_file(args.filename)?;
-            let connection = protocol::PeerConnection::establish(args.peer_addr, &torrent).await?;
+            let connection = protocol::PeerConnection::handshake(args.peer_addr, &torrent).await?;
             println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
         }
         TorrentClient::DownloadPiece(args) => {
-            let _torrent = torrent::Torrent::from_file(args.filename)?;
+            let torrent = torrent::Torrent::from_file(args.filename)?;
             let output_file = args.output_file;
             let piece_index = args.index;
-            let contents = download::download_piece(&_torrent, piece_index).await?;
+            let contents = download::download_single_piece(&torrent, piece_index, 0).await?;
             tokio::fs::write(output_file, contents).await?;
+        },
+        TorrentClient::DownloadFile(args) => {
+            let torrent = torrent::Torrent::from_file(args.filename)?;
+            let output_file = args.output_file;
+            download::download_file(&torrent, output_file).await?;
         }
     }
 

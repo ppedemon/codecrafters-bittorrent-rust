@@ -8,6 +8,8 @@ use crate::decode;
 use crate::encode;
 use crate::value::Value;
 
+
+#[derive(Clone)]
 pub struct Torrent {
     pub announce: String,
     pub length: u64,

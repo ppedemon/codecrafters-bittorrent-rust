@@ -186,14 +186,14 @@ impl PeerMessage {
     }
 }
 
-pub struct PeerConnection<'a> {
+pub struct PeerConnection {
     stream: TcpStream,
-    _torrent: &'a Torrent,
+    pub torrent: Torrent,
     pub connected_peer_id: [u8; 20],
 }
 
-impl<'a> PeerConnection<'a> {
-    pub async fn establish(addr: impl ToSocketAddrs, torrent: &'a Torrent) -> Result<Self> {
+impl PeerConnection {
+    pub async fn handshake(addr: impl ToSocketAddrs, torrent: &Torrent) -> Result<Self> {
         let mut stream = TcpStream::connect(addr).await?;
         let handshake = Handshake::new(
             torrent.info_hash,
@@ -211,8 +211,8 @@ impl<'a> PeerConnection<'a> {
         let response_handshake: Handshake = Handshake::from_bytes(&read_buf)?;
 
         Ok(PeerConnection {
-            stream,
-            _torrent: torrent,
+            stream, 
+            torrent: torrent.clone(),
             connected_peer_id: response_handshake.peer_id,
         })
     }
