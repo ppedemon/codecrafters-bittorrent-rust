@@ -74,8 +74,6 @@ pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()>
 
     let (tx, rx) = mpsc::channel::<Job>(num_pieces);
     for i in 0..num_pieces {
-        // let mut connection = PeerConnection::handshake(&peers[i % peers.len()], &torrent).await?;
-        // prepare(&mut connection).await?;
         tx.send(Job::DownloadPiece {
             piece_index: i as u32,
             attempts: 0,
