@@ -110,6 +110,8 @@ pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()>
         println!("Worker {:?} completed", worker_id?);
     }
 
+    file_handle.lock().await.flush()?;
+
     let num_downloaded = num_downloaded.load(Ordering::SeqCst);
     if num_downloaded == num_pieces {
         println!("All pieces downloaded successfully!");
