@@ -224,7 +224,8 @@ impl PeerMessage {
                 }
                 let meta_enc = bytes[2..].to_vec();
                 let meta_value = decode::decode_bencoded_value(&meta_enc);
-                let ext_dict = meta_value.as_dict()
+                let ext_dict = meta_value
+                    .as_dict()
                     .context("Expected a metadata dictionary")?
                     .get("m")
                     .context("Expected 'm' key in the metadata dictionary")?
@@ -248,6 +249,7 @@ pub struct PeerConnection {
     stream: TcpStream,
     pub torrent: Torrent,
     pub connected_peer_id: [u8; 20],
+    pub extensions: BTreeMap<String, u8>,
 }
 
 impl PeerConnection {
@@ -264,6 +266,7 @@ impl PeerConnection {
             stream,
             torrent: torrent.clone(),
             connected_peer_id: response_handshake.peer_id,
+            extensions: BTreeMap::new(),
         })
     }
 
@@ -290,16 +293,12 @@ impl PeerConnection {
                 piece_hashes: vec![],
             },
             connected_peer_id: response_handshake.peer_id,
+            extensions: BTreeMap::new(),
         };
 
         if (response_handshake.reserved | (1 << 20)) != 0 {
-            let msg = connection.read_message().await?;
-            let PeerMessage::Bitfield { .. } = msg else {
-                anyhow::bail!("Expected bitfield message from peer, got: {:?}", msg);
-            };
-            let mut extensions = BTreeMap::<String, u8>::new();
-            extensions.insert("ut_metadata".to_string(), 16);
-            connection.send_message(&PeerMessage::HandshakeExt { extensions }).await?;
+            let extensions = connection.handle_extension().await?;
+            connection.extensions = extensions;
         }
 
         Ok(connection)
@@ -317,6 +316,24 @@ impl PeerConnection {
         stream.read_exact(&mut read_buf).await?;
 
         Handshake::from_bytes(&read_buf).map(|handshake| (stream, handshake))
+    }
+
+    async fn handle_extension(&mut self) -> Result<BTreeMap<String, u8>> {
+        let msg = self.read_message().await?;
+        let PeerMessage::Bitfield { .. } = msg else {
+            anyhow::bail!("Expected bitfield message from peer, got: {:?}", msg);
+        };
+
+        let mut extensions = BTreeMap::<String, u8>::new();
+        extensions.insert("ut_metadata".to_string(), 16);
+        self.send_message(&PeerMessage::HandshakeExt { extensions })
+            .await?;
+
+        let msg = self.read_message().await?;
+        let PeerMessage::HandshakeExt { extensions } = msg else {
+            anyhow::bail!("Expected Hanshake extension message");
+        };
+        Ok(extensions)
     }
 
     pub async fn read_message(&mut self) -> Result<PeerMessage> {

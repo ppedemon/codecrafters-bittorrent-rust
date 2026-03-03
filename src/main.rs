@@ -75,7 +75,7 @@ struct DownloadFileArgs {
     #[clap(help = "The path to the output file")]
     #[arg(short, long)]
     output_file: String,
-}   
+}
 
 #[derive(Debug, clap::Args)]
 struct MagnetLinkArgs {
@@ -119,7 +119,7 @@ async fn main() -> Result<()> {
             let piece_index = args.index;
             let contents = download::download_single_piece(&torrent, piece_index, 0).await?;
             tokio::fs::write(output_file, contents).await?;
-        },
+        }
         TorrentClient::DownloadFile(args) => {
             let torrent = torrent::Torrent::from_file(args.filename)?;
             let output_file = args.output_file;
@@ -127,7 +127,13 @@ async fn main() -> Result<()> {
         }
         TorrentClient::ParseMagnet(arg) => {
             let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
-            println!("Tracker URL: {}", magnet_link.trackers.first().expect("No tracker for magnet link"));
+            println!(
+                "Tracker URL: {}",
+                magnet_link
+                    .trackers
+                    .first()
+                    .expect("No tracker for magnet link")
+            );
             println!("Info Hash: {}", hex::encode(magnet_link.info_hash));
         }
         TorrentClient::MagnetHandshake(arg) => {
@@ -136,6 +142,13 @@ async fn main() -> Result<()> {
             let addr = peers_list.first().expect("No trackers for magnet link");
             let connection = protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
             println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
+            println!(
+                "Peer Metadata Extension ID: {}",
+                connection
+                    .extensions
+                    .get("ut_metadata")
+                    .expect("No 'ut_metadata; extension")
+            );
         }
     }
 
