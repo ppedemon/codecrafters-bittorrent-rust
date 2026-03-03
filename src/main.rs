@@ -29,7 +29,9 @@ enum TorrentClient {
     #[clap(name = "download")]
     DownloadFile(DownloadFileArgs),
     #[clap(name = "magnet_parse")]
-    ParseMagnet(ParseMagnetArgs),
+    ParseMagnet(MagnetLinkArgs),
+    #[clap(name = "magnet_handshake")]
+    MagnetHandshake(MagnetLinkArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -76,7 +78,7 @@ struct DownloadFileArgs {
 }   
 
 #[derive(Debug, clap::Args)]
-struct ParseMagnetArgs {
+struct MagnetLinkArgs {
     #[clap(help = "The magnet link to parse")]
     magnet_link: String,
 }
@@ -127,6 +129,13 @@ async fn main() -> Result<()> {
             let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
             println!("Tracker URL: {}", magnet_link.trackers.first().expect("No tracker for magnet link"));
             println!("Info Hash: {}", hex::encode(magnet_link.info_hash));
+        }
+        TorrentClient::MagnetHandshake(arg) => {
+            let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
+            let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
+            let addr = peers_list.first().expect("No trackers for magnet link");
+            let connection = protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
+            println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
         }
     }
 

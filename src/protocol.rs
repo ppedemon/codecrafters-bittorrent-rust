@@ -2,23 +2,37 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, ToSocketAddrs};
 
+use crate::magnet::MagnetLink;
 use crate::{peers, torrent::Torrent};
 
 pub struct Handshake {
+    pub reserved: u64,
     pub info_hash: [u8; 20],
     pub peer_id: [u8; 20],
 }
 
 impl Handshake {
     pub fn new(info_hash: [u8; 20], peer_id: [u8; 20]) -> Self {
-        Self { info_hash, peer_id }
+        Self {
+            reserved: 0,
+            info_hash,
+            peer_id,
+        }
+    }
+
+    pub fn with_extension(info_hash: [u8; 20], peer_id: [u8; 20]) -> Self {
+        Self {
+            reserved: 1 << 20,
+            info_hash,
+            peer_id,
+        }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(68);
         bytes.push(19u8);
         bytes.extend_from_slice(b"BitTorrent protocol");
-        bytes.extend_from_slice(&[0u8; 8]);
+        bytes.extend_from_slice(&u64::to_be_bytes(self.reserved));
         bytes.extend_from_slice(&self.info_hash);
         bytes.extend_from_slice(&self.peer_id);
         bytes
@@ -42,6 +56,7 @@ impl Handshake {
         peer_id.copy_from_slice(&bytes[48..68]);
 
         Ok(Handshake {
+            reserved: u64::from_be_bytes(bytes[20..28].try_into().unwrap()),
             info_hash: bytes[28..48]
                 .try_into()
                 .context("Failed to extract info hash from handshake bytes")?,
@@ -194,7 +209,6 @@ pub struct PeerConnection {
 
 impl PeerConnection {
     pub async fn handshake(addr: impl ToSocketAddrs, torrent: &Torrent) -> Result<Self> {
-        let mut stream = TcpStream::connect(addr).await?;
         let handshake = Handshake::new(
             torrent.info_hash,
             peers::MY_PEER_ID
@@ -202,19 +216,51 @@ impl PeerConnection {
                 .try_into()
                 .context("Failed to convert peer ID to byte array")?,
         );
+        let (stream, response_handshake) = PeerConnection::do_handshake(&addr, handshake).await?;
+        Ok(PeerConnection {
+            stream,
+            torrent: torrent.clone(),
+            connected_peer_id: response_handshake.peer_id,
+        })
+    }
+
+    pub async fn magnet_handshake(
+        addr: impl ToSocketAddrs + AsRef<str>,
+        link: &MagnetLink,
+    ) -> Result<Self> {
+        let handshake = Handshake::with_extension(
+            link.info_hash,
+            peers::MY_PEER_ID
+                .as_bytes()
+                .try_into()
+                .context("Failed to convert peer ID to byte array")?,
+        );
+        let (stream, response_handshake) = PeerConnection::do_handshake(&addr, handshake).await?;
+        Ok(PeerConnection {
+            stream,
+            torrent: Torrent {
+                announce: addr.as_ref().to_string(),
+                length: 999,
+                info_hash: link.info_hash,
+                piece_length: 0,
+                piece_hashes: vec![],
+            },
+            connected_peer_id: response_handshake.peer_id,
+        })
+    }
+
+    async fn do_handshake(
+        addr: &impl ToSocketAddrs,
+        handshake: Handshake,
+    ) -> Result<(TcpStream, Handshake)> {
+        let mut stream = TcpStream::connect(addr).await?;
         stream.write_all(&handshake.to_bytes()).await?;
         stream.flush().await?;
 
         let mut read_buf = [0u8; 68];
         stream.read_exact(&mut read_buf).await?;
 
-        let response_handshake: Handshake = Handshake::from_bytes(&read_buf)?;
-
-        Ok(PeerConnection {
-            stream, 
-            torrent: torrent.clone(),
-            connected_peer_id: response_handshake.peer_id,
-        })
+        Handshake::from_bytes(&read_buf).map(|handshake| (stream, handshake))
     }
 
     pub async fn read_message(&mut self) -> Result<PeerMessage> {

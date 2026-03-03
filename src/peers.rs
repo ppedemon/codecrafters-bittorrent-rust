@@ -1,19 +1,34 @@
 use anyhow::{Context, Result};
 use std::borrow::Cow;
+use url::Url;
 
 use crate::decode;
+use crate::magnet::MagnetLink;
 use crate::torrent::Torrent;
 use crate::value::Value;
 
 pub const MY_PEER_ID: &str = "-CR0001-1234567890AB";
 
+#[inline]
 pub async fn discover_peers(torrent: &Torrent) -> Result<Vec<String>> {
     let mut url = torrent.tracker_url()?;
+    get_peers(&mut url, &torrent.info_hash, torrent.length).await
+}
+
+#[inline]
+pub async fn discover_magnet_peers(link: &MagnetLink) -> Result<Vec<String>> {
+    let tracker = link.get_tracker();
+    let mut url = Url::parse(tracker)
+            .context("Failed to parse tracker URL from magnet link")?;
+    get_peers(&mut url, &link.info_hash, 999).await    
+}
+
+async fn get_peers(url: &mut Url, info_hash: &[u8; 20], length: u64) -> Result<Vec<String>> {
     let url_with_params = url
         .query_pairs_mut()
         .encoding_override(Some(&|input| {
             if input == "{{info_hash}}" {
-                Cow::Owned(torrent.info_hash.to_vec())
+                Cow::Owned(info_hash.to_vec())
             } else {
                 Cow::Borrowed(input.as_bytes())
             }
@@ -23,7 +38,7 @@ pub async fn discover_peers(torrent: &Torrent) -> Result<Vec<String>> {
         .append_pair("port", "6881")
         .append_pair("uploaded", "0")
         .append_pair("downloaded", "0")
-        .append_pair("left", &torrent.length.to_string())
+        .append_pair("left", &length.to_string())
         .append_pair("compact", "1")
         .finish()
         .clone();

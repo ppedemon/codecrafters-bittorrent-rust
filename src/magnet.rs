@@ -56,4 +56,8 @@ impl MagnetLink {
             trackers,
         })
     }
+
+    pub fn get_tracker(&self) -> &str {
+      self.trackers.first().expect("No trackers in magnet link")
+    }
 }
