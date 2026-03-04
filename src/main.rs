@@ -37,6 +37,8 @@ enum TorrentClient {
     MagnetInfo(MagnetLinkArgs),
     #[clap(name = "magnet_download_piece")]
     MagnetDownloadPiece(MagnetDownloadPieceArgs),
+    #[clap(name = "magnet_download")]
+    MagnetDownloadFile(MagnetDownloadFileArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -99,6 +101,16 @@ struct MagnetDownloadPieceArgs {
 
     #[clap(help = "The index of the piece to download")]
     index: u32,
+}
+
+#[derive(Debug, clap::Args)]
+struct MagnetDownloadFileArgs {
+    #[clap(help = "The path to the output file")]
+    #[arg(short, long)]
+    output_file: String,
+
+    #[clap(help = "The magnet link to parse")]
+    magnet_link: String,
 }
 
 #[tokio::main]
@@ -186,6 +198,11 @@ async fn main() -> Result<()> {
             let contents =
                 download::magnet_download_single_piece(&magnet_link, piece_index, 0).await?;
             tokio::fs::write(output_file, contents).await?;
+        },
+        TorrentClient::MagnetDownloadFile(args) => {
+            let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
+            let output_file = args.output_file;
+            download::magnet_download_file(&magnet_link, output_file).await?;
         }
     }
 

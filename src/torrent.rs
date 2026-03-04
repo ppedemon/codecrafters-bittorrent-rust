@@ -73,6 +73,9 @@ impl Torrent {
             .context("Expected the 'length' value to be an integer")?;
 
         let info_hash = sha1_hash(info_value)?;
+        if info_hash != link.info_hash {
+            anyhow::bail!("Invalid info hash for magnet link metadata");
+        }
 
         let piece_length = info
             .get("piece length")

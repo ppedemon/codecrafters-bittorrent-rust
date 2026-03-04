@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use sha1::{Digest, Sha1};
 use std::{
     io::{Seek, Write},
@@ -80,7 +80,7 @@ enum Job {
 /// Download all pieces of a torrent in parallel, using at most one worker per peer.
 /// The final result will be stored in `output_file`.
 pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()> {
-    let peers = peers::discover_peers(&torrent).await?;
+    let peers = peers::discover_peers(torrent).await?;
     let num_pieces = torrent.piece_hashes.len();
     let num_workers = std::cmp::min(peers.len(), num_pieces);
     let num_downloaded = Arc::new(AtomicUsize::new(0));
@@ -118,7 +118,8 @@ pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()>
         );
 
         let peer_index = worker_id % peers.len();
-        let mut connection = PeerConnection::handshake(&peers[peer_index], &torrent).await?;
+
+        let mut connection = PeerConnection::handshake(&peers[peer_index], torrent).await?;
         prepare(&mut connection).await?;
         let file_handle = file_handle.clone();
 
@@ -144,6 +145,31 @@ pub async fn download_file(torrent: &Torrent, output_file: String) -> Result<()>
         );
         anyhow::bail!("Download completed with some pieces missing")
     }
+}
+
+/// Download all pieces of a magnet link in parallel, using at most one
+/// worker per peer. The final result will be stored in `output_file`.
+/// 
+/// I just couldn't implement a parallel download for magnet links. When
+/// opening multiple connections, all connections after the first one
+/// are refused by the server. Oh well, let's wrap up the whole challenge.
+pub async fn magnet_download_file(link: &magnet::MagnetLink, output_file: String) -> Result<()> {
+    let peers = peers::discover_magnet_peers(link).await?;
+    let first_peer = peers.first().context("Magnet link has no peers")?;
+    let mut connection = protocol::PeerConnection::magnet_handshake(first_peer, link).await?;
+    let num_pieces = connection.torrent.piece_hashes.len();
+    let mut file_handle = std::fs::File::create(output_file)?;
+
+    prepare(&mut connection).await?;
+
+    for i in 0..num_pieces {
+        let buf = download_piece(&mut connection, i as u32).await?;
+        file_handle.seek(std::io::SeekFrom::Start(i as u64 * connection.torrent.piece_length))?;
+        file_handle.write_all(&buf)?;
+    }
+
+    file_handle.flush()?;
+    Ok(())
 }
 
 struct Worker {
