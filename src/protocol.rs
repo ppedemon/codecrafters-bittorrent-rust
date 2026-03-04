@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
-
 use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::magnet::MagnetLink;
-use crate::{decode, encode, value};
-use crate::{peers, torrent::Torrent};
+use crate::{extensions, peers, torrent::Torrent};
 
 pub struct Handshake {
     pub reserved: u64,
@@ -88,8 +85,8 @@ pub enum PeerMessage {
         begin: u32,
         block: Vec<u8>,
     },
-    HandshakeExt {
-        extensions: BTreeMap<String, u8>,
+    Extension {
+        message: extensions::ExtensionMessage,
     },
 }
 
@@ -131,19 +128,12 @@ impl PeerMessage {
                 bytes.extend_from_slice(block);
                 bytes
             }
-            PeerMessage::HandshakeExt { extensions } => {
-                let ext_dict = extensions
-                    .iter()
-                    .map(|(k, v)| (k.clone(), value::Value::Int(*v as i64)))
-                    .collect::<BTreeMap<String, value::Value>>();
-                let mut meta_dict = BTreeMap::<String, value::Value>::new();
-                meta_dict.insert("m".to_string(), value::Value::Dict(ext_dict));
-                let meta_enc = encode::encode_value(&value::Value::Dict(meta_dict));
-                let mut bytes = Vec::with_capacity(6 + meta_enc.len());
-                bytes.extend_from_slice(&(2 + meta_enc.len() as u32).to_be_bytes());
+            PeerMessage::Extension { message } => {
+                let payload = message.to_bytes();
+                let mut bytes = Vec::with_capacity(5 + payload.len());
+                bytes.extend_from_slice(&(1 + payload.len() as u32).to_be_bytes());
                 bytes.push(20);
-                bytes.push(0);
-                bytes.extend_from_slice(&meta_enc);
+                bytes.extend_from_slice(&payload);
                 bytes
             }
         }
@@ -218,27 +208,8 @@ impl PeerMessage {
                 })
             }
             20 => {
-                let ext_id = bytes[1];
-                if ext_id != 0 {
-                    anyhow::bail!("Unsupported extension id {}", ext_id);
-                }
-                let meta_enc = bytes[2..].to_vec();
-                let meta_value = decode::decode_bencoded_value(&meta_enc);
-                let ext_dict = meta_value
-                    .as_dict()
-                    .context("Expected a metadata dictionary")?
-                    .get("m")
-                    .context("Expected 'm' key in the metadata dictionary")?
-                    .as_dict()
-                    .context("Expected a dict under the metadata 'm' key")?;
-                let extensions = ext_dict
-                    .iter()
-                    .map(|(k, v)| {
-                        let id = v.as_int().expect("Expected integer extension id") as u8;
-                        (k.clone(), id)
-                    })
-                    .collect::<BTreeMap<String, u8>>();
-                Ok(PeerMessage::HandshakeExt { extensions })
+                let message = extensions::ExtensionMessage::from_bytes(&bytes[1..]);
+                Ok(PeerMessage::Extension { message })
             }
             _ => anyhow::bail!("Unknown message Id: {}", id),
         }
@@ -249,7 +220,7 @@ pub struct PeerConnection {
     stream: TcpStream,
     pub torrent: Torrent,
     pub connected_peer_id: [u8; 20],
-    pub extensions: BTreeMap<String, u8>,
+    pub extension_id: u8,
 }
 
 impl PeerConnection {
@@ -261,12 +232,13 @@ impl PeerConnection {
                 .try_into()
                 .context("Failed to convert peer ID to byte array")?,
         );
-        let (stream, response_handshake) = PeerConnection::do_handshake(&addr, handshake).await?;
+        let (stream, response_handshake) =
+            PeerConnection::initial_handshake(&addr, handshake).await?;
         Ok(PeerConnection {
             stream,
             torrent: torrent.clone(),
             connected_peer_id: response_handshake.peer_id,
-            extensions: BTreeMap::new(),
+            extension_id: u8::default(),
         })
     }
 
@@ -281,7 +253,8 @@ impl PeerConnection {
                 .try_into()
                 .context("Failed to convert peer ID to byte array")?,
         );
-        let (stream, response_handshake) = PeerConnection::do_handshake(&addr, handshake).await?;
+        let (stream, response_handshake) =
+            PeerConnection::initial_handshake(&addr, handshake).await?;
 
         let mut connection = PeerConnection {
             stream,
@@ -293,18 +266,18 @@ impl PeerConnection {
                 piece_hashes: vec![],
             },
             connected_peer_id: response_handshake.peer_id,
-            extensions: BTreeMap::new(),
+            extension_id: u8::default(),
         };
 
         if (response_handshake.reserved | (1 << 20)) != 0 {
-            let extensions = connection.handle_extension().await?;
-            connection.extensions = extensions;
+            let extension_id = connection.extended_handshake().await?;
+            connection.extension_id = extension_id;
         }
 
         Ok(connection)
     }
 
-    async fn do_handshake(
+    async fn initial_handshake(
         addr: &impl ToSocketAddrs,
         handshake: Handshake,
     ) -> Result<(TcpStream, Handshake)> {
@@ -318,22 +291,32 @@ impl PeerConnection {
         Handshake::from_bytes(&read_buf).map(|handshake| (stream, handshake))
     }
 
-    async fn handle_extension(&mut self) -> Result<BTreeMap<String, u8>> {
-        let msg = self.read_message().await?;
-        let PeerMessage::Bitfield { .. } = msg else {
-            anyhow::bail!("Expected bitfield message from peer, got: {:?}", msg);
+    async fn extended_handshake(&mut self) -> Result<u8> {
+        let message = self.read_message().await?;
+        let PeerMessage::Bitfield { .. } = message else {
+            anyhow::bail!("Expected bitfield message from peer, got: {:?}", message);
         };
 
-        let mut extensions = BTreeMap::<String, u8>::new();
-        extensions.insert("ut_metadata".to_string(), 16);
-        self.send_message(&PeerMessage::HandshakeExt { extensions })
+        let message = extensions::ExtensionMessage::extension_header_handshake(16);
+        self.send_message(&PeerMessage::Extension { message })
             .await?;
 
-        let msg = self.read_message().await?;
-        let PeerMessage::HandshakeExt { extensions } = msg else {
-            anyhow::bail!("Expected Hanshake extension message");
+        let message = self.read_message().await?;
+        let PeerMessage::Extension {
+            message: ext_handshake_response,
+        } = message
+        else {
+            anyhow::bail!("Expected extension message");
         };
-        Ok(extensions)
+        let extension_id = ext_handshake_response
+            .get_ut_metadata()
+            .context("No 'ut_metadata' in extensions header handshake")?;
+
+        let message = extensions::ExtensionMessage::request(extension_id, 0);
+        self.send_message(&PeerMessage::Extension { message })
+            .await?;
+
+        Ok(extension_id)
     }
 
     pub async fn read_message(&mut self) -> Result<PeerMessage> {

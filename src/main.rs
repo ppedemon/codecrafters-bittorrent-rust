@@ -6,6 +6,7 @@ use decode::decode_bencoded_value;
 
 mod download;
 mod encode;
+mod extensions;
 mod magnet;
 mod peers;
 mod protocol;
@@ -32,6 +33,8 @@ enum TorrentClient {
     ParseMagnet(MagnetLinkArgs),
     #[clap(name = "magnet_handshake")]
     MagnetHandshake(MagnetLinkArgs),
+    #[clap(name = "magnet_info")]
+    MagnetInfo(MagnetLinkArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -125,8 +128,8 @@ async fn main() -> Result<()> {
             let output_file = args.output_file;
             download::download_file(&torrent, output_file).await?;
         }
-        TorrentClient::ParseMagnet(arg) => {
-            let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
+        TorrentClient::ParseMagnet(args) => {
+            let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
             println!(
                 "Tracker URL: {}",
                 magnet_link
@@ -136,19 +139,19 @@ async fn main() -> Result<()> {
             );
             println!("Info Hash: {}", hex::encode(magnet_link.info_hash));
         }
-        TorrentClient::MagnetHandshake(arg) => {
-            let magnet_link = magnet::MagnetLink::from_urn(arg.magnet_link)?;
+        TorrentClient::MagnetHandshake(args) => {
+            let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
             let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
             let addr = peers_list.first().expect("No trackers for magnet link");
             let connection = protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
             println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
-            println!(
-                "Peer Metadata Extension ID: {}",
-                connection
-                    .extensions
-                    .get("ut_metadata")
-                    .expect("No 'ut_metadata; extension")
-            );
+            println!("Peer Metadata Extension ID: {}", connection.extension_id);
+        }
+        TorrentClient::MagnetInfo(args) => {
+            let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
+            let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
+            let addr = peers_list.first().expect("No trackers for magnet link");
+            protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
         }
     }
 
