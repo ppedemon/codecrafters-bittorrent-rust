@@ -6,8 +6,9 @@ use crate::value;
 
 #[derive(Debug)]
 pub struct ExtensionMessage {
-    pub id: u8,
-    pub payload: value::Value,
+    id: u8,
+    payload: value::Value,
+    extra: Option<value::Value>,
 }
 
 impl ExtensionMessage {
@@ -19,14 +20,19 @@ impl ExtensionMessage {
         ExtensionMessage {
             id: 0,
             payload: value::Value::Dict(payload),
+            extra: None,
         }
     }
 
     pub fn request(id: u8, piece: usize) -> ExtensionMessage {
-      let mut payload = BTreeMap::<String, value::Value>::new();
-      payload.insert("msg_type".to_string(), value::Value::Int(0));
-      payload.insert("piece".to_string(), value::Value::Int(piece as i64));
-      ExtensionMessage { id, payload: value::Value::Dict(payload) }
+        let mut payload = BTreeMap::<String, value::Value>::new();
+        payload.insert("msg_type".to_string(), value::Value::Int(0));
+        payload.insert("piece".to_string(), value::Value::Int(piece as i64));
+        ExtensionMessage {
+            id,
+            payload: value::Value::Dict(payload),
+            extra: None,
+        }
     }
 
     pub fn get_property(&self, property: &str) -> Option<&value::Value> {
@@ -44,17 +50,38 @@ impl ExtensionMessage {
             .map(|id| id as u8)
     }
 
+    pub fn get_metadata_piece(&self) -> Option<&value::Value> {
+        if self
+            .get_property("msg_type")
+            .and_then(|value| value.as_int())
+            .is_some_and(|msg_type| msg_type == 1)
+        {
+            self.extra.as_ref()
+        } else {
+            None
+        }
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
-      let enc = encode::encode_value(&self.payload);
-      let mut bytes = Vec::with_capacity(1 + enc.len());
-      bytes.push(self.id);
-      bytes.extend_from_slice(&enc);
-      bytes
+        let enc = encode::encode_value(&self.payload);
+        let mut bytes = Vec::with_capacity(1 + enc.len());
+        bytes.push(self.id);
+        bytes.extend_from_slice(&enc);
+        self.extra.iter().for_each(|extra| {
+            let enc = encode::encode_value(extra);
+            bytes.extend_from_slice(&enc);
+        });
+        bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Self {
-      let id = bytes[0];
-      let payload = decode::decode_bencoded_value(&bytes[1..]);
-      ExtensionMessage { id, payload }
+        let id = bytes[0];
+        let (payload, rest) = decode::decode_remaining(&bytes[1..]);
+        let extra = if rest.len() != 0 {
+            Some(decode::decode_bencoded_value(&rest))
+        } else {
+            None
+        };
+        ExtensionMessage { id, payload, extra }
     }
 }

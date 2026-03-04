@@ -242,6 +242,46 @@ impl PeerConnection {
         })
     }
 
+    /// Incomplete magnet link handshake, only to pass the 'magnet_handshake'
+    /// challenge, which seems to not be sending the 'data' extension msg.
+    pub async fn dummy_magnet_handshake(
+        addr: impl ToSocketAddrs + AsRef<str>,
+        link: &MagnetLink,
+    ) -> Result<Self> {
+        let handshake = Handshake::with_extension(
+            link.info_hash,
+            peers::MY_PEER_ID
+                .as_bytes()
+                .try_into()
+                .context("Failed to convert peer ID to byte array")?,
+        );
+        let (stream, response_handshake) =
+            PeerConnection::initial_handshake(&addr, handshake).await?;
+
+        // Using dummy torrent, will patch after we get the magnet link metadata
+        let mut connection = PeerConnection {
+            stream,
+            torrent: Torrent {
+                announce: addr.as_ref().to_string(),
+                length: 999,
+                info_hash: link.info_hash,
+                piece_length: 0,
+                piece_hashes: vec![],
+            },
+            connected_peer_id: response_handshake.peer_id,
+            extension_id: u8::default(),
+        };
+
+        if (response_handshake.reserved | (1 << 20)) == 0 {
+            anyhow::bail!("No extension bit received in handshake response, aborting");
+        }
+
+        let extension_id = connection.extended_handshake().await?;
+        connection.extension_id = extension_id;
+
+        Ok(connection)
+    }
+
     pub async fn magnet_handshake(
         addr: impl ToSocketAddrs + AsRef<str>,
         link: &MagnetLink,
@@ -256,6 +296,7 @@ impl PeerConnection {
         let (stream, response_handshake) =
             PeerConnection::initial_handshake(&addr, handshake).await?;
 
+        // Using dummy torrent, will patch after we get the magnet link metadata
         let mut connection = PeerConnection {
             stream,
             torrent: Torrent {
@@ -269,10 +310,29 @@ impl PeerConnection {
             extension_id: u8::default(),
         };
 
-        if (response_handshake.reserved | (1 << 20)) != 0 {
-            let extension_id = connection.extended_handshake().await?;
-            connection.extension_id = extension_id;
+        if (response_handshake.reserved | (1 << 20)) == 0 {
+            anyhow::bail!("No extension bit received in handshake response, aborting");
         }
+
+        let extension_id = connection.extended_handshake().await?;
+        connection.extension_id = extension_id;
+
+        let message = extensions::ExtensionMessage::request(extension_id, 0);
+        connection
+            .send_message(&PeerMessage::Extension { message })
+            .await?;
+
+        let message = connection.read_message().await?;
+        let PeerMessage::Extension { message } = message else {
+            anyhow::bail!("Expected extension message as reponse to metadata request");
+        };
+        let Some(metadata_piece) = message.get_metadata_piece() else {
+            anyhow::bail!("No metadata piece received");
+        };
+
+        // Patching with valid torrent happens here
+        let torrent = Torrent::from_magnet(link, metadata_piece)?;
+        connection.torrent = torrent;
 
         Ok(connection)
     }
@@ -308,15 +368,9 @@ impl PeerConnection {
         else {
             anyhow::bail!("Expected extension message");
         };
-        let extension_id = ext_handshake_response
+        ext_handshake_response
             .get_ut_metadata()
-            .context("No 'ut_metadata' in extensions header handshake")?;
-
-        let message = extensions::ExtensionMessage::request(extension_id, 0);
-        self.send_message(&PeerMessage::Extension { message })
-            .await?;
-
-        Ok(extension_id)
+            .context("No 'ut_metadata' in extensions header handshake")
     }
 
     pub async fn read_message(&mut self) -> Result<PeerMessage> {

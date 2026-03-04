@@ -6,8 +6,8 @@ use std::path::Path;
 
 use crate::decode;
 use crate::encode;
+use crate::magnet::MagnetLink;
 use crate::value::Value;
-
 
 #[derive(Clone)]
 pub struct Torrent {
@@ -26,9 +26,11 @@ impl Torrent {
             .as_dict()
             .context("Expected a dictionary at the top level of the metainfo file")?;
 
-        let info = metainfo_dict
-            .get("info")
-            .context("Expected an 'info' key in the metainfo dictionary")?
+        let info_value = metainfo_dict.get("info").ok_or(anyhow::anyhow!(
+            "Expected an 'info' hey in the metainfo dictionary"
+        ))?;
+
+        let info = info_value
             .as_dict()
             .context("Expected the 'info' value to be a dictionary")?;
 
@@ -38,7 +40,7 @@ impl Torrent {
             .as_int()
             .context("Expected the 'length' value to be an integer")?;
 
-        let info_hash = sha1_hash(&Value::Dict(info.clone()))?;
+        let info_hash = sha1_hash(info_value)?;
 
         let piece_length = info
             .get("piece length")
@@ -52,6 +54,36 @@ impl Torrent {
             announce: metainfo_dict["announce"]
                 .as_string()
                 .context("Announce not a string")?,
+            length: length as u64,
+            info_hash,
+            piece_length: piece_length as u64,
+            piece_hashes,
+        })
+    }
+
+    pub fn from_magnet(link: &MagnetLink, info_value: &Value) -> Result<Self> {
+        let info = info_value
+            .as_dict()
+            .context("Expected the 'info' value to be a dictionary")?;
+
+        let length = info
+            .get("length")
+            .context("Expected a 'length' key in the 'info' dictionary")?
+            .as_int()
+            .context("Expected the 'length' value to be an integer")?;
+
+        let info_hash = sha1_hash(info_value)?;
+
+        let piece_length = info
+            .get("piece length")
+            .context("Expected a 'piece length' key in the 'info' dictionary")?
+            .as_int()
+            .context("Expected the 'piece length' value to be an integer")?;
+
+        let piece_hashes = pieces_hashes(info)?;
+
+        Ok(Torrent {
+            announce: link.get_tracker().to_string(),
             length: length as u64,
             info_hash,
             piece_length: piece_length as u64,

@@ -143,7 +143,7 @@ async fn main() -> Result<()> {
             let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
             let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
             let addr = peers_list.first().expect("No trackers for magnet link");
-            let connection = protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
+            let connection = protocol::PeerConnection::dummy_magnet_handshake(addr, &magnet_link).await?;
             println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
             println!("Peer Metadata Extension ID: {}", connection.extension_id);
         }
@@ -151,7 +151,17 @@ async fn main() -> Result<()> {
             let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
             let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
             let addr = peers_list.first().expect("No trackers for magnet link");
-            protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
+            let connection = protocol::PeerConnection::magnet_handshake(addr, &magnet_link).await?;
+            let torrent = connection.torrent;
+            println!("Tracker URL: {}", torrent.announce);
+            println!("Length: {}", torrent.length);
+            println!("Info Hash: {}", hex::encode(torrent.info_hash));
+            println!("Piece Length: {}", torrent.piece_length);
+            println!("Piece Hashes:");
+            torrent
+                .piece_hashes
+                .iter()
+                .for_each(|hash| println!("{}", hex::encode(hash)));
         }
     }
 
