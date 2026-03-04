@@ -35,6 +35,8 @@ enum TorrentClient {
     MagnetHandshake(MagnetLinkArgs),
     #[clap(name = "magnet_info")]
     MagnetInfo(MagnetLinkArgs),
+    #[clap(name = "magnet_download_piece")]
+    MagnetDownloadPiece(MagnetDownloadPieceArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -84,6 +86,19 @@ struct DownloadFileArgs {
 struct MagnetLinkArgs {
     #[clap(help = "The magnet link to parse")]
     magnet_link: String,
+}
+
+#[derive(Debug, clap::Args)]
+struct MagnetDownloadPieceArgs {
+    #[clap(help = "The path to the output file")]
+    #[arg(short, long)]
+    output_file: String,
+
+    #[clap(help = "The magnet link to parse")]
+    magnet_link: String,
+
+    #[clap(help = "The index of the piece to download")]
+    index: u32,
 }
 
 #[tokio::main]
@@ -143,7 +158,8 @@ async fn main() -> Result<()> {
             let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
             let peers_list = peers::discover_magnet_peers(&magnet_link).await?;
             let addr = peers_list.first().expect("No trackers for magnet link");
-            let connection = protocol::PeerConnection::dummy_magnet_handshake(addr, &magnet_link).await?;
+            let connection =
+                protocol::PeerConnection::dummy_magnet_handshake(addr, &magnet_link).await?;
             println!("Peer ID: {}", hex::encode(connection.connected_peer_id));
             println!("Peer Metadata Extension ID: {}", connection.extension_id);
         }
@@ -162,6 +178,14 @@ async fn main() -> Result<()> {
                 .piece_hashes
                 .iter()
                 .for_each(|hash| println!("{}", hex::encode(hash)));
+        }
+        TorrentClient::MagnetDownloadPiece(args) => {
+            let magnet_link = magnet::MagnetLink::from_urn(args.magnet_link)?;
+            let output_file = args.output_file;
+            let piece_index = args.index;
+            let contents =
+                download::magnet_download_single_piece(&magnet_link, piece_index, 0).await?;
+            tokio::fs::write(output_file, contents).await?;
         }
     }
 

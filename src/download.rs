@@ -10,6 +10,7 @@ use std::{
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
+use crate::magnet;
 use crate::peers;
 use crate::protocol;
 use crate::protocol::PeerConnection;
@@ -40,6 +41,26 @@ pub async fn download_single_piece(
     let selected_peer = peers[peer_index].as_str();
 
     let connection = &mut PeerConnection::handshake(selected_peer, &torrent).await?;
+    println!(
+        "Using peer: {}, info hash: {}",
+        selected_peer,
+        hex::encode(connection.connected_peer_id)
+    );
+
+    prepare(connection).await?;
+    download_piece(connection, piece_index).await
+}
+
+/// Same as above, but for magnet links
+pub async fn magnet_download_single_piece(
+    link: &magnet::MagnetLink,
+    piece_index: u32,
+    peer_index: usize,
+) -> Result<Vec<u8>> {
+    let peers = peers::discover_magnet_peers(link).await?;
+    let selected_peer = peers[peer_index].as_str();
+
+    let connection = &mut PeerConnection::magnet_handshake(selected_peer, link).await?;
     println!(
         "Using peer: {}, info hash: {}",
         selected_peer,
@@ -266,14 +287,18 @@ impl Worker {
 ///   - Send an interested message
 ///   - Wait for an unchoke message.
 async fn prepare(connection: &mut PeerConnection) -> Result<()> {
-    let mut msg = connection.read_message().await?;
-    let protocol::PeerMessage::Bitfield { .. } = msg else {
-        anyhow::bail!("Expected bitfield message from peer, got: {:?}", msg);
-    };
+    // Only expect BitField message if we dodn't do an extended handshake,
+    // since the extended handshake consumes this message.
+    if !connection.has_extension() {
+        let msg = connection.read_message().await?;
+        let protocol::PeerMessage::Bitfield { .. } = msg else {
+            anyhow::bail!("Expected bitfield message from peer, got: {:?}", msg);
+        };
+    }
     connection
         .send_message(&protocol::PeerMessage::Interested)
         .await?;
-    msg = connection.read_message().await?;
+    let msg = connection.read_message().await?;
     let protocol::PeerMessage::Unchoke = msg else {
         anyhow::bail!("Expected unchoke message from peer, got: {:?}", msg);
     };

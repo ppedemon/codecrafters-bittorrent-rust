@@ -373,6 +373,11 @@ impl PeerConnection {
             .context("No 'ut_metadata' in extensions header handshake")
     }
 
+    #[inline]
+    pub fn has_extension(&self) -> bool {
+        self.extension_id != u8::default()
+    }
+
     pub async fn read_message(&mut self) -> Result<PeerMessage> {
         let mut length_buf = [0u8; 4];
         self.stream.read_exact(&mut length_buf).await?;
